@@ -73,6 +73,15 @@ var approvedFeeds = [...]ApprovedFeed{
 	{Source: "SiliconANGLE", URL: "https://siliconangle.com/category/ai/feed/"},
 	{Source: "AI Business", URL: "https://aibusiness.com/rss.xml"},
 	{Source: "ScienceDaily", URL: "https://www.sciencedaily.com/rss/computers_math/artificial_intelligence.xml"},
+	{Source: "CNBC", URL: "https://www.cnbc.com/id/19854910/device/rss/rss.html"},
+	{Source: "Computerworld", URL: "https://www.computerworld.com/feed/"},
+	{Source: "The Next Web", URL: "https://thenextweb.com/feed"},
+	{Source: "BBC News", URL: "https://feeds.bbci.co.uk/news/technology/rss.xml"},
+	{Source: "9to5Google", URL: "https://9to5google.com/feed/"},
+	{Source: "9to5Mac", URL: "https://9to5mac.com/feed/"},
+	{Source: "Tom's Hardware", URL: "https://www.tomshardware.com/feeds/all"},
+	{Source: "TechRadar", URL: "https://www.techradar.com/feeds/articletype/news"},
+	{Source: "Gizmodo", URL: "https://gizmodo.com/feed"},
 }
 
 var sourceHosts = [...]struct {
@@ -98,6 +107,16 @@ var sourceHosts = [...]struct {
 	{"SiliconANGLE", "siliconangle.com"},
 	{"AI Business", "aibusiness.com"},
 	{"ScienceDaily", "sciencedaily.com"},
+	{"CNBC", "cnbc.com"},
+	{"Computerworld", "computerworld.com"},
+	{"The Next Web", "thenextweb.com"},
+	{"BBC News", "bbc.co.uk"},
+	{"BBC News", "bbc.com"},
+	{"9to5Google", "9to5google.com"},
+	{"9to5Mac", "9to5mac.com"},
+	{"Tom's Hardware", "tomshardware.com"},
+	{"TechRadar", "techradar.com"},
+	{"Gizmodo", "gizmodo.com"},
 }
 
 func ApprovedFeeds() []ApprovedFeed {

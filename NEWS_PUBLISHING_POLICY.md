@@ -38,6 +38,15 @@ Use RSS items from these publications only:
 | SiliconANGLE | `https://siliconangle.com/category/ai/feed/` |
 | AI Business | `https://aibusiness.com/rss.xml` |
 | ScienceDaily | `https://www.sciencedaily.com/rss/computers_math/artificial_intelligence.xml` |
+| CNBC | `https://www.cnbc.com/id/19854910/device/rss/rss.html` |
+| Computerworld | `https://www.computerworld.com/feed/` |
+| The Next Web | `https://thenextweb.com/feed` |
+| BBC News | `https://feeds.bbci.co.uk/news/technology/rss.xml` |
+| 9to5Google | `https://9to5google.com/feed/` |
+| 9to5Mac | `https://9to5mac.com/feed/` |
+| Tom's Hardware | `https://www.tomshardware.com/feeds/all` |
+| TechRadar | `https://www.techradar.com/feeds/articletype/news` |
+| Gizmodo | `https://gizmodo.com/feed` |
 
 - Never use Hacker News as a source or discovery feed.
 - Do not create or publish a Deals category.

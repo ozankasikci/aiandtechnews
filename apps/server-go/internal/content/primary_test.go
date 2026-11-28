@@ -1,6 +1,9 @@
 package content
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestPrimarySourcesAreApprovedButNotNewsPublications(t *testing.T) {
 	cases := map[string]string{
@@ -43,6 +46,43 @@ func TestEveryPrimaryFeedHasAHostAndIsMarkedPrimary(t *testing.T) {
 	}
 	if IsPrimaryFeed("https://techcrunch.com/feed/") {
 		t.Error("TechCrunch is not a primary feed")
+	}
+}
+
+func TestAdditionalPrimaryFeeds(t *testing.T) {
+	tests := []struct {
+		source, feedURL string
+		articleURLs     []string
+	}{
+		{"SAP", "https://news.sap.com/feed/", []string{"https://news.sap.com/2026/11/example/"}},
+		{"Samsung", "https://news.samsung.com/global/feed", []string{"https://news.samsung.com/global/example"}},
+		{"Replit", "https://blog.replit.com/feed.xml", []string{
+			"https://blog.replit.com/example",
+			"https://replit.com/blog/example",
+		}},
+	}
+	feeds := PrimaryFeeds()
+	for _, tt := range tests {
+		t.Run(tt.source, func(t *testing.T) {
+			if !IsPrimaryFeed(tt.feedURL) {
+				t.Errorf("IsPrimaryFeed(%q) = false", tt.feedURL)
+			}
+			if !slices.ContainsFunc(feeds, func(feed ApprovedFeed) bool {
+				return feed.Source == tt.source && feed.URL == tt.feedURL && feed.Primary
+			}) {
+				t.Errorf("PrimaryFeeds() missing marked feed %q for %q", tt.feedURL, tt.source)
+			}
+			for _, url := range tt.articleURLs {
+				if got, ok := SourceForURL(url); !ok || got != tt.source {
+					t.Errorf("SourceForURL(%q) = %q, %v; want %q", url, got, ok, tt.source)
+				}
+			}
+		})
+	}
+	for _, url := range []string{"https://replit.com/pricing", "https://replit.com/blogging/example"} {
+		if got, ok := SourceForURL(url); ok {
+			t.Errorf("SourceForURL(%q) = %q; want no source", url, got)
+		}
 	}
 }
 
