@@ -61,6 +61,9 @@ var primaryFeeds = [...]ApprovedFeed{
 	{Source: "Vercel", URL: "https://vercel.com/atom"},
 	{Source: "Docker", URL: "https://www.docker.com/feed/"},
 	{Source: "JetBrains", URL: "https://blog.jetbrains.com/ai/feed/"},
+	{Source: "SAP", URL: "https://news.sap.com/feed/"},
+	{Source: "Samsung", URL: "https://news.samsung.com/global/feed"},
+	{Source: "Replit", URL: "https://blog.replit.com/feed.xml"},
 	// Cohere has no feed; its sitemap is watched instead.
 	{Source: "Cohere", URL: "https://cohere.com/sitemap.xml", SitemapPaths: []string{"/blog/", "/research/"}},
 	// Chip makers.
@@ -153,6 +156,10 @@ var primaryHosts = [...]struct {
 	{"Vercel", "vercel.com", ""},
 	{"Docker", "docker.com", ""},
 	{"JetBrains", "blog.jetbrains.com", ""},
+	{"SAP", "news.sap.com", ""},
+	{"Samsung", "news.samsung.com", ""},
+	{"Replit", "blog.replit.com", ""},
+	{"Replit", "replit.com", "/blog/"},
 	{"Cohere", "cohere.com", ""},
 	{"AMD", "ir.amd.com", ""},
 	{"Arm", "newsroom.arm.com", ""},

@@ -49,6 +49,15 @@ func TestPolicyConstantsAndApprovedFeeds(t *testing.T) {
 		{Source: "SiliconANGLE", URL: "https://siliconangle.com/category/ai/feed/"},
 		{Source: "AI Business", URL: "https://aibusiness.com/rss.xml"},
 		{Source: "ScienceDaily", URL: "https://www.sciencedaily.com/rss/computers_math/artificial_intelligence.xml"},
+		{Source: "CNBC", URL: "https://www.cnbc.com/id/19854910/device/rss/rss.html"},
+		{Source: "Computerworld", URL: "https://www.computerworld.com/feed/"},
+		{Source: "The Next Web", URL: "https://thenextweb.com/feed"},
+		{Source: "BBC News", URL: "https://feeds.bbci.co.uk/news/technology/rss.xml"},
+		{Source: "9to5Google", URL: "https://9to5google.com/feed/"},
+		{Source: "9to5Mac", URL: "https://9to5mac.com/feed/"},
+		{Source: "Tom's Hardware", URL: "https://www.tomshardware.com/feeds/all"},
+		{Source: "TechRadar", URL: "https://www.techradar.com/feeds/articletype/news"},
+		{Source: "Gizmodo", URL: "https://gizmodo.com/feed"},
 	}
 	if got := ApprovedFeeds(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("ApprovedFeeds() = %#v, want %#v", got, want)
@@ -109,6 +118,28 @@ func TestSourceForURLParity(t *testing.T) {
 			got, ok := SourceForURL(tt.url)
 			if got != tt.source || ok != tt.ok {
 				t.Fatalf("SourceForURL(%q) = %q, %v, want %q, %v", tt.url, got, ok, tt.source, tt.ok)
+			}
+		})
+	}
+}
+
+func TestNewsSourceForURLAdditionalPublications(t *testing.T) {
+	tests := []struct{ url, source string }{
+		{"https://www.cnbc.com/2026/11/28/example.html", "CNBC"},
+		{"https://www.computerworld.com/article/123/example.html", "Computerworld"},
+		{"https://thenextweb.com/news/example", "The Next Web"},
+		{"https://www.bbc.com/news/articles/example", "BBC News"},
+		{"https://www.bbc.co.uk/news/articles/example", "BBC News"},
+		{"https://9to5google.com/2026/11/28/example/", "9to5Google"},
+		{"https://9to5mac.com/2026/11/28/example/", "9to5Mac"},
+		{"https://www.tomshardware.com/tech-industry/example", "Tom's Hardware"},
+		{"https://www.techradar.com/computing/example", "TechRadar"},
+		{"https://gizmodo.com/example", "Gizmodo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.url, func(t *testing.T) {
+			if got, ok := NewsSourceForURL(tt.url); !ok || got != tt.source {
+				t.Errorf("NewsSourceForURL(%q) = %q, %v; want %q", tt.url, got, ok, tt.source)
 			}
 		})
 	}
