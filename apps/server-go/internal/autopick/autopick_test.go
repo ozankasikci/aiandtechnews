@@ -1,8 +1,12 @@
 package autopick
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -29,20 +33,34 @@ func (s *fakeStore) SaveRun(_ context.Context, run Run, next time.Time) error {
 	return nil
 }
 
-type fakeQueue struct{ published, rejected []int64 }
+type fakeQueue struct{ published, rejected, refused []int64 }
 
 func (q *fakeQueue) Publish(_ context.Context, ids []int64) ([]newsroom.Candidate, []newsroom.Skipped, error) {
-	q.published = append(q.published, ids...)
-	out := make([]newsroom.Candidate, len(ids))
-	for i, id := range ids {
-		out[i] = newsroom.Candidate{ID: id}
+	var out []newsroom.Candidate
+	var skipped []newsroom.Skipped
+	for _, id := range ids {
+		if slices.Contains(q.refused, id) {
+			skipped = append(skipped, newsroom.Skipped{ID: id, Reason: "not pending"})
+			continue
+		}
+		q.published = append(q.published, id)
+		out = append(out, newsroom.Candidate{ID: id})
 	}
-	return out, nil, nil
+	return out, skipped, nil
 }
 
 func (q *fakeQueue) Reject(_ context.Context, ids []int64) ([]int64, []newsroom.Skipped, error) {
-	q.rejected = append(q.rejected, ids...)
-	return ids, nil, nil
+	var done []int64
+	var skipped []newsroom.Skipped
+	for _, id := range ids {
+		if slices.Contains(q.refused, id) {
+			skipped = append(skipped, newsroom.Skipped{ID: id, Reason: "not pending"})
+			continue
+		}
+		q.rejected = append(q.rejected, id)
+		done = append(done, id)
+	}
+	return done, skipped, nil
 }
 
 type fakeEditor struct {
@@ -109,7 +127,10 @@ func TestRunMayPickNothing(t *testing.T) {
 func TestFailedRunChangesNothingAndRetriesSooner(t *testing.T) {
 	store := &fakeStore{pending: []Candidate{{ID: 1}}}
 	queue := &fakeQueue{}
-	_, err := picker(store, queue, fakeEditor{err: errors.New("codex down")}).RunOnce(context.Background())
+	p := picker(store, queue, fakeEditor{decisions: []Decision{{ID: 1}}, err: errors.New("codex down")})
+	var logs bytes.Buffer
+	p.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	_, err := p.RunOnce(context.Background())
 	if err == nil {
 		t.Fatal("want error")
 	}
@@ -118,6 +139,9 @@ func TestFailedRunChangesNothingAndRetriesSooner(t *testing.T) {
 	}
 	if !store.nextAt.Equal(now.Add(retryAfter)) || store.saved[0].Error == "" {
 		t.Errorf("next %s run %+v", store.nextAt, store.saved)
+	}
+	if strings.Contains(logs.String(), "autopick decision") {
+		t.Errorf("failed editor run logged decisions: %s", logs.String())
 	}
 }
 
@@ -133,6 +157,79 @@ func TestTickWaitsForTheNextRun(t *testing.T) {
 	picker(store, queue, fakeEditor{decisions: []Decision{{ID: 1}}}).tick(context.Background())
 	if len(store.saved) != 1 {
 		t.Fatal("did not run when due")
+	}
+}
+
+func TestTickLogsAppliedDecisionsAndRunSummary(t *testing.T) {
+	store := &fakeStore{}
+	queue := &fakeQueue{refused: []int64{2, maxPicks + 3}}
+	editor := fakeEditor{}
+	for i := range maxPicks + 3 {
+		id := int64(i + 1)
+		store.pending = append(store.pending, Candidate{ID: id, Title: fmt.Sprintf("Story %d", id), Source: "Test News", Original: i%2 == 0})
+		publish := i <= maxPicks
+		score := 9
+		if !publish {
+			score = 5
+		}
+		editor.decisions = append(editor.decisions, Decision{ID: id, Publish: publish, Score: score, Priority: i + 1, Reason: fmt.Sprintf("Reason %d", id)})
+	}
+	store.pending = append(store.pending, Candidate{ID: maxPicks + 4}) // No editor decision.
+	editor.decisions = append(editor.decisions, Decision{ID: 1}, Decision{ID: 999})
+
+	var logs bytes.Buffer
+	p := picker(store, queue, editor)
+	p.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	p.tick(context.Background())
+
+	records := make(map[int64]map[string]any)
+	var summary map[string]any
+	for _, line := range bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n")) {
+		var entry map[string]any
+		if err := json.Unmarshal(line, &entry); err != nil {
+			t.Fatal(err)
+		}
+		switch entry["msg"] {
+		case "autopick decision":
+			id, ok := entry["id"].(float64)
+			if !ok || records[int64(id)] != nil {
+				t.Fatalf("missing or repeated id in %v", entry)
+			}
+			records[int64(id)] = entry
+		case "autopick run":
+			summary = entry
+		}
+	}
+	if len(records) != maxPicks+3 {
+		t.Fatalf("got %d decision logs, want %d", len(records), maxPicks+3)
+	}
+	for i, decision := range editor.decisions[:maxPicks+3] {
+		candidate := store.pending[i]
+		outcome := "skipped"
+		switch {
+		case slices.Contains(queue.published, candidate.ID):
+			outcome = "picked"
+		case slices.Contains(queue.rejected, candidate.ID):
+			outcome = "rejected"
+		case candidate.ID == maxPicks+1:
+			outcome = "pending"
+		}
+		for key, want := range map[string]any{
+			"level": "INFO", "title": candidate.Title, "source": candidate.Source, "original": candidate.Original,
+			"score": float64(decision.Score), "publish": decision.Publish, "outcome": outcome, "reason": decision.Reason,
+		} {
+			if got := records[candidate.ID][key]; got != want {
+				t.Errorf("decision %d %s = %v, want %v", candidate.ID, key, got, want)
+			}
+		}
+	}
+	for key, want := range map[string]any{
+		"level": "INFO", "considered": float64(maxPicks + 4), "picked": float64(maxPicks - 1),
+		"rejected": float64(1), "undecided": float64(2),
+	} {
+		if got := summary[key]; got != want {
+			t.Errorf("summary %s = %v, want %v", key, got, want)
+		}
 	}
 }
 
@@ -183,8 +280,8 @@ func TestPlanRequiresMajorNewsForPressRewrites(t *testing.T) {
 	}{
 		{name: "original at minimum", original: true, publish: true, score: 7, picked: true},
 		{name: "original below minimum", original: true, publish: true, score: 6},
-		{name: "press below minimum", publish: true, score: 7},
-		{name: "press at minimum", publish: true, score: 8, picked: true},
+		{name: "press below minimum", publish: true, score: 6},
+		{name: "press at minimum", publish: true, score: 7, picked: true},
 		{name: "original declined", original: true, score: 10},
 		{name: "press declined", score: 10},
 		{name: "press without score", publish: true},
@@ -215,7 +312,7 @@ func TestPromptMarksOriginalsAndPrefersPrimarySources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"original": true`, `"original": false`, "Prefer original reports from primary sources", "press rewrites only for major stories"} {
+	for _, want := range []string{`"original": true`, `"original": false`, "Prefer original reports from primary sources", "when both cover the same event", "Publish an original report only if it scores at least 7. Publish a press rewrite only if it scores at least 7."} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt missing %q", want)
 		}
