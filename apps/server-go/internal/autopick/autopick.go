@@ -28,8 +28,8 @@ const (
 	maxCandidates = 200
 	// MinScore is the lowest significance score (1 to 10) for an original report.
 	MinScore = 7
-	// PressMinScore is the lowest significance score for a press rewrite.
-	PressMinScore = 8
+	// PressMinScore is the minimum for a press rewrite, equal to MinScore.
+	PressMinScore = MinScore
 	// maxPicks caps how many one run may queue.
 	maxPicks = 25
 )
@@ -64,8 +64,8 @@ type History struct {
 type Decision struct {
 	ID      int64 `json:"id"`
 	Publish bool  `json:"publish"`
-	// Score is the story's significance, 1 to 10. A pick below MinScore (or
-	// PressMinScore for press rewrites) is dropped even when Publish is true.
+	// Score is the story's significance, 1 to 10. A pick below the shared
+	// minimum is dropped even when Publish is true.
 	Score    int    `json:"score"`
 	Priority int    `json:"priority"`
 	Reason   string `json:"reason"`
@@ -127,20 +127,25 @@ type Logger interface {
 // Plan asks the editor and returns the run without queueing or rejecting
 // anything: Picked in queue order, Rejected the ids to reject.
 func (p *Picker) Plan(ctx context.Context) (Run, []int64, error) {
+	run, rejected, _, err := p.plan(ctx)
+	return run, rejected, err
+}
+
+func (p *Picker) plan(ctx context.Context) (Run, []int64, map[int64]Candidate, error) {
 	now := p.Now()
 	run := Run{At: now.UTC().Format(time.RFC3339), Picked: []Pick{}}
 	candidates, err := p.Store.Pending(ctx, maxCandidates)
 	if err != nil || len(candidates) == 0 {
-		return run, nil, err
+		return run, nil, nil, err
 	}
 	run.Considered = len(candidates)
 	history, err := p.Store.History(ctx, now.Add(-historyWindow), historyLimit)
 	if err != nil {
-		return run, nil, err
+		return run, nil, nil, err
 	}
 	decisions, err := p.Editor.Decide(ctx, candidates, history)
 	if err != nil {
-		return run, nil, err
+		return run, nil, nil, err
 	}
 	run.Decisions = decisions
 	byID := make(map[int64]Candidate, len(candidates))
@@ -182,7 +187,7 @@ func (p *Picker) Plan(ctx context.Context) (Run, []int64, error) {
 			run.Undecided++
 		}
 	}
-	return run, rejected, nil
+	return run, rejected, byID, nil
 }
 
 func priority(d Decision) int {
@@ -195,10 +200,12 @@ func priority(d Decision) int {
 // RunOnce plans, queues the picks, rejects the rest and records the run.
 // Candidates the editor did not answer for stay pending.
 func (p *Picker) RunOnce(ctx context.Context) (Run, error) {
-	run, rejected, err := p.Plan(ctx)
+	run, rejected, candidates, err := p.plan(ctx)
+	var outcomes map[int64]string
 	if err == nil {
-		err = p.apply(ctx, &run, rejected)
+		outcomes, err = p.apply(ctx, &run, rejected)
 	}
+	applied := err == nil
 	next := p.Now().Add(p.interval())
 	if err != nil {
 		run.Error = err.Error()
@@ -207,34 +214,66 @@ func (p *Picker) RunOnce(ctx context.Context) (Run, error) {
 	if saveErr := p.Store.SaveRun(ctx, run, next); saveErr != nil && err == nil {
 		err = saveErr
 	}
+	p.logDecisions(ctx, run.Decisions, candidates, outcomes, applied)
 	return run, err
 }
 
-func (p *Picker) apply(ctx context.Context, run *Run, rejected []int64) error {
+func (p *Picker) apply(ctx context.Context, run *Run, rejected []int64) (map[int64]string, error) {
+	outcomes := make(map[int64]string, len(run.Picked)+len(rejected))
 	if len(run.Picked) > 0 {
 		ids := make([]int64, len(run.Picked))
 		for i, pick := range run.Picked {
 			ids[i] = pick.ID
+			outcomes[pick.ID] = "skipped"
 		}
 		queued, _, err := p.Queue.Publish(ctx, ids)
-		if err != nil {
-			return err
-		}
-		ok := map[int64]bool{}
 		for _, candidate := range queued {
-			ok[candidate.ID] = true
+			outcomes[candidate.ID] = "picked"
+		}
+		if err != nil {
+			return outcomes, err
 		}
 		// Keep only what was really queued (a candidate may have changed status).
-		run.Picked = slices.DeleteFunc(run.Picked, func(pick Pick) bool { return !ok[pick.ID] })
+		run.Picked = slices.DeleteFunc(run.Picked, func(pick Pick) bool { return outcomes[pick.ID] != "picked" })
 	}
 	if len(rejected) > 0 {
+		for _, id := range rejected {
+			outcomes[id] = "skipped"
+		}
 		done, _, err := p.Queue.Reject(ctx, rejected)
 		run.Rejected = len(done)
-		if err != nil {
-			return err
+		for _, id := range done {
+			outcomes[id] = "rejected"
 		}
+		return outcomes, err
 	}
-	return nil
+	return outcomes, nil
+}
+
+func (p *Picker) logDecisions(ctx context.Context, decisions []Decision, candidates map[int64]Candidate, outcomes map[int64]string, applied bool) {
+	if p.Logger == nil {
+		return
+	}
+	for _, decision := range decisions {
+		candidate, ok := candidates[decision.ID]
+		if !ok {
+			continue
+		}
+		// As in Plan, use only the first decision for a known candidate.
+		delete(candidates, decision.ID)
+		outcome := outcomes[decision.ID]
+		if !applied && outcome != "picked" && outcome != "rejected" {
+			// An interrupted batch may have applied only some transitions.
+			continue
+		}
+		if outcome == "" {
+			// The plan leaves eligible picks beyond the cap pending.
+			outcome = "pending"
+		}
+		p.Logger.InfoContext(ctx, "autopick decision",
+			"id", decision.ID, "title", candidate.Title, "source", candidate.Source, "original", candidate.Original,
+			"score", decision.Score, "publish", decision.Publish, "outcome", outcome, "reason", decision.Reason)
+	}
 }
 
 func (p *Picker) interval() time.Duration {
